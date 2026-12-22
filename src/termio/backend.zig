@@ -81,6 +81,19 @@ pub const Backend = union(Kind) {
         }
     }
 
+    /// Whether the program hears of a grid the terminal is about to take. An
+    /// exec backend has just resized the pty itself.
+    pub fn programHearsResize(
+        self: *Backend,
+        grid_size: renderer.GridSize,
+        at_prompt: bool,
+    ) bool {
+        return switch (self.*) {
+            .exec => true,
+            .manual => |*manual| manual.programHearsResize(grid_size, at_prompt),
+        };
+    }
+
     pub fn queueWrite(
         self: *Backend,
         alloc: Allocator,

@@ -488,6 +488,9 @@ typedef enum {
 } ghostty_surface_io_mode_e;
 
 typedef void (*ghostty_io_write_cb)(void*, const char*, uintptr_t);
+// Columns, rows, and whether the terminal is at a prompt. Returns whether the
+// program will be told this grid.
+typedef bool (*ghostty_io_resize_cb)(void*, uint16_t, uint16_t, bool);
 // Borrowed body and optional Return bytes, valid only during this callback.
 typedef void (*ghostty_encoded_paste_cb)(void*, const char*, uintptr_t,
                                        const char*, uintptr_t);
@@ -512,6 +515,11 @@ typedef struct {
   // temporary-file and shared-memory media are refused before any
   // file-system access, with one reply for every path.
   bool kitty_graphics_direct_only;
+  // Manual IO only: called with io_write_userdata before the terminal takes a
+  // new grid. The prompt is cleared for the program to redraw only when this
+  // returns true. Runs on the IO thread with the renderer lock held, so it must
+  // not call back into the surface. Null: the program always hears.
+  ghostty_io_resize_cb io_resize_cb;
 } ghostty_surface_config_s;
 
 typedef struct {

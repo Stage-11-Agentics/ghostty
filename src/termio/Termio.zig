@@ -476,6 +476,19 @@ pub fn changeConfig(self: *Termio, td: *ThreadData, config: *DerivedConfig) !voi
     }
 }
 
+/// Give the terminal its new grid. The prompt is cleared only for a program
+/// that will redraw it.
+fn resizeTerminalLocked(self: *Termio, grid_size: renderer.GridSize) !void {
+    if (self.terminal.cols == grid_size.columns and
+        self.terminal.rows == grid_size.rows) return;
+    try self.terminal.resizeOptions(self.alloc, grid_size.columns, grid_size.rows, .{
+        .prompt_redraw = self.backend.programHearsResize(
+            grid_size,
+            self.terminal.promptClearsOnResize(),
+        ),
+    });
+}
+
 /// Resize the terminal.
 pub fn resize(
     self: *Termio,
@@ -494,11 +507,7 @@ pub fn resize(
         defer self.renderer_state.mutex.unlock();
 
         // Update the size of our terminal state
-        try self.terminal.resize(
-            self.alloc,
-            grid_size.columns,
-            grid_size.rows,
-        );
+        try self.resizeTerminalLocked(grid_size);
 
         // Update our pixel sizes
         self.terminal.width_px = grid_size.columns * self.size.cell.width;
@@ -890,4 +899,78 @@ test "IO config change appends its report behind mailbox spill without self-wait
     try testing.expect(report == .color_scheme_report);
     try testing.expect(!report.color_scheme_report.force);
     try testing.expect(io.mailbox.spsc.queue.pop() == null);
+}
+
+test "manual resize keeps the prompt unless the program hears of the grid" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+
+    // The embedder's half: the program has 20 columns, and `hears` says
+    // whether the embedder sends it the grid the terminal is about to take.
+    const Host = struct {
+        hears: bool,
+        calls: usize = 0,
+        columns: u16 = 0,
+        rows: u16 = 0,
+        at_prompt: bool = false,
+
+        fn resize(ud: ?*anyopaque, columns: u16, rows: u16, at_prompt: bool) callconv(.c) bool {
+            const self: *@This() = @ptrCast(@alignCast(ud.?));
+            self.calls += 1;
+            self.columns = columns;
+            self.rows = rows;
+            self.at_prompt = at_prompt;
+            return self.hears;
+        }
+    };
+
+    const size: renderer.Size = .{
+        .screen = .{ .width = 200, .height = 100 },
+        .cell = .{ .width = 10, .height = 20 },
+        .padding = .{},
+    };
+    var passing = size;
+    passing.screen = .{ .width = 180, .height = 80 };
+
+    for ([_]bool{ false, true }) |hears| {
+        var host: Host = .{ .hears = hears };
+        var io: Termio = undefined;
+        io.alloc = alloc;
+        io.size = size;
+        io.terminal = try terminalpkg.Terminal.init(alloc, .{ .cols = 20, .rows = 5 });
+        defer io.terminal.deinit(alloc);
+        io.backend = .{ .manual = try termio.Manual.init(alloc, .{
+            .write_userdata = &host,
+            .resize_cb = Host.resize,
+        }) };
+        var mutex: std.Thread.Mutex = .{};
+        var state: renderer.State = .{ .mutex = &mutex, .terminal = &io.terminal };
+        io.renderer_state = &state;
+
+        try io.terminal.printString("out\n");
+        try io.terminal.semanticPrompt(.{ .action = .prompt_start, .options_unvalidated = "k=i" });
+        try io.terminal.printString("> draft");
+
+        // The terminal takes a passing size, then the size it had.
+        for ([_]renderer.Size{ passing, size }) |next| {
+            io.size = next;
+            mutex.lock();
+            defer mutex.unlock();
+            try io.resizeTerminalLocked(next.grid());
+        }
+        try testing.expectEqual(@as(usize, 2), host.calls);
+        try testing.expectEqual(@as(u16, 20), host.columns);
+        try testing.expectEqual(@as(u16, 5), host.rows);
+        try testing.expect(host.at_prompt);
+
+        const screen = try io.terminal.plainString(alloc);
+        defer alloc.free(screen);
+        try testing.expectEqualStrings(if (hears) "out" else "out\n> draft", screen);
+
+        // The same grid again asks nothing and clears nothing.
+        mutex.lock();
+        defer mutex.unlock();
+        try io.resizeTerminalLocked(size.grid());
+        try testing.expectEqual(@as(usize, 2), host.calls);
+    }
 }

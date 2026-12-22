@@ -628,6 +628,10 @@ pub fn init(
         rt_surface.ioWriteUserdata()
     else
         null;
+    const manual_resize_cb = if (comptime @hasDecl(apprt.runtime.Surface, "ioResizeCallback"))
+        rt_surface.ioResizeCallback()
+    else
+        null;
 
     // Start our IO implementation
     // This separate block ({}) is important because our errdefers must
@@ -649,6 +653,7 @@ pub fn init(
             var io_manual = try termio.Manual.init(alloc, .{
                 .write_cb = manual_write_cb,
                 .write_userdata = manual_write_userdata,
+                .resize_cb = manual_resize_cb,
             });
             errdefer io_manual.deinit();
 
