@@ -2824,12 +2824,35 @@ pub fn deccolm(self: *Terminal, alloc: Allocator, mode: DeccolmMode) !void {
     self.setCursorPos(1, 1);
 }
 
+/// Whether a resize clears the prompt for the program to redraw.
+pub fn promptClearsOnResize(self: *const Terminal) bool {
+    return self.flags.shell_redraws_prompt != .false and
+        self.screens.get(.primary).?.cursor.semantic_content != .output;
+}
+
+pub const ResizeOptions = struct {
+    /// False keeps the prompt: the program will not hear of this resize, so
+    /// nothing would redraw what a clear takes away.
+    prompt_redraw: bool = true,
+};
+
 /// Resize the underlying terminal.
 pub fn resize(
     self: *Terminal,
     alloc: Allocator,
     cols: size.CellCountInt,
     rows: size.CellCountInt,
+) !void {
+    return self.resizeOptions(alloc, cols, rows, .{});
+}
+
+/// Resize the underlying terminal.
+pub fn resizeOptions(
+    self: *Terminal,
+    alloc: Allocator,
+    cols: size.CellCountInt,
+    rows: size.CellCountInt,
+    opts: ResizeOptions,
 ) !void {
     // If our cols/rows didn't change then we're done
     if (self.cols == cols and self.rows == rows) return;
@@ -2846,7 +2869,7 @@ pub fn resize(
         .cols = cols,
         .rows = rows,
         .reflow = self.modes.get(.wraparound),
-        .prompt_redraw = self.flags.shell_redraws_prompt,
+        .prompt_redraw = if (opts.prompt_redraw) self.flags.shell_redraws_prompt else .false,
     });
 
     // Alternate screen, if it exists, doesn't reflow

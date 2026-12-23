@@ -5,19 +5,28 @@ const terminal = @import("../terminal/main.zig");
 
 pub const WriteCallback = *const fn (?*anyopaque, [*]const u8, usize) callconv(.c) void;
 
+/// Columns, rows, and whether the terminal is at a prompt that it clears for
+/// the program to redraw. Returns whether the program will be told this grid.
+pub const ResizeCallback = *const fn (?*anyopaque, u16, u16, bool) callconv(.c) bool;
+
 pub const Config = struct {
     write_cb: ?WriteCallback = null,
     write_userdata: ?*anyopaque = null,
+
+    /// Called with `write_userdata` before the terminal takes a new grid.
+    resize_cb: ?ResizeCallback = null,
 };
 
 pub const Manual = struct {
     write_cb: ?WriteCallback,
     write_userdata: ?*anyopaque,
+    resize_cb: ?ResizeCallback = null,
 
     pub fn init(_: std.mem.Allocator, cfg: Config) !Manual {
         return .{
             .write_cb = cfg.write_cb,
             .write_userdata = cfg.write_userdata,
+            .resize_cb = cfg.resize_cb,
         };
     }
 
@@ -39,6 +48,17 @@ pub const Manual = struct {
     pub fn focusGained(_: *Manual, _: *termio.Termio.ThreadData, _: bool) !void {}
 
     pub fn resize(_: *Manual, _: renderer.GridSize, _: renderer.ScreenSize) !void {}
+
+    /// The terminal is about to take this grid. Returns whether the program
+    /// will be told, and so whether its prompt may be cleared for it to redraw:
+    /// the embedder owns the program's pty, and a passing size it never sends
+    /// must not cost the program its prompt.
+    /// Runs on the IO thread with the renderer lock held, before any in-band
+    /// size report for the same resize.
+    pub fn programHearsResize(self: *Manual, grid: renderer.GridSize, at_prompt: bool) bool {
+        const cb = self.resize_cb orelse return true;
+        return cb(self.write_userdata, grid.columns, grid.rows, at_prompt);
+    }
 
     pub fn queueWrite(
         self: *Manual,

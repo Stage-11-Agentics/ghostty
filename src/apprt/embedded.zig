@@ -411,6 +411,7 @@ pub const IoMode = enum(c_int) {
 };
 
 pub const IoWriteCallback = *const fn (?*anyopaque, [*]const u8, usize) callconv(.c) void;
+pub const IoResizeCallback = *const fn (?*anyopaque, u16, u16, bool) callconv(.c) bool;
 pub const EncodedPasteCallback = *const fn (?*anyopaque, [*]const u8, usize, [*]const u8, usize) callconv(.c) void;
 
 pub const EncodedKeyCallback = *const fn (?*anyopaque, [*]const u8, usize) callconv(.c) void;
@@ -428,6 +429,7 @@ pub const Surface = struct {
     io_write_cb: ?IoWriteCallback = null,
     io_write_userdata: ?*anyopaque = null,
     kitty_graphics_direct_only: bool = false,
+    io_resize_cb: ?IoResizeCallback = null,
 
     /// The current title of the surface. The embedded apprt saves this so
     /// that getTitle works without the implementer needing to save it.
@@ -488,6 +490,14 @@ pub const Surface = struct {
         /// temporary-file and shared-memory media are refused before any
         /// file-system access (`Terminal.kitty_graphics_direct_only`).
         kitty_graphics_direct_only: bool = false,
+
+        /// Manual IO only. Called with io_write_userdata, columns, rows and
+        /// whether the terminal is at a prompt, before the terminal takes a
+        /// new grid. Returns whether the program will be told this grid; the
+        /// prompt is cleared for it to redraw only then. Runs on the IO thread
+        /// with the renderer lock held: it must not call back into the
+        /// surface. Null means the program always hears.
+        io_resize_cb: ?IoResizeCallback = null,
     };
 
     pub fn init(self: *Surface, app: *App, opts: Options) !void {
@@ -506,6 +516,7 @@ pub const Surface = struct {
             .io_write_cb = opts.io_write_cb,
             .io_write_userdata = opts.io_write_userdata,
             .kitty_graphics_direct_only = opts.kitty_graphics_direct_only,
+            .io_resize_cb = opts.io_resize_cb,
         };
 
         // Add ourselves to the list of surfaces on the app.
@@ -670,6 +681,10 @@ pub const Surface = struct {
 
     pub fn ioWriteUserdata(self: *const Surface) ?*anyopaque {
         return self.io_write_userdata;
+    }
+
+    pub fn ioResizeCallback(self: *const Surface) ?IoResizeCallback {
+        return self.io_resize_cb;
     }
 
     pub fn kittyGraphicsDirectOnly(self: *const Surface) bool {
@@ -992,6 +1007,7 @@ pub const Surface = struct {
             .io_write_cb = self.io_write_cb,
             .io_write_userdata = self.io_write_userdata,
             .kitty_graphics_direct_only = self.kitty_graphics_direct_only,
+            .io_resize_cb = self.io_resize_cb,
         };
     }
 
